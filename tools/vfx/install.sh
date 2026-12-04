@@ -21,8 +21,20 @@ install_core() {
   if [ ${#missing[@]} -gt 0 ]; then
     log "apt: ${missing[*]}"
     apt-get -o DPkg::Lock::Timeout=300 update -qq >/dev/null 2>&1
-    DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -qq --no-install-recommends "${missing[@]}" >/dev/null 2>&1 \
-      || log "WARNING: some apt packages failed"
+    if ! DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -qq --no-install-recommends "${missing[@]}" >/dev/null 2>&1; then
+      # One bad or locked package makes apt drop the whole batch: install
+      # one at a time (with one retry each) so the rest still get installed.
+      log "batch apt install failed; installing one at a time"
+      local failed=()
+      for p in "${missing[@]}"; do
+        dpkg -s "$p" >/dev/null 2>&1 && continue
+        DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -qq --no-install-recommends "$p" >/dev/null 2>&1 \
+          || { sleep 5; apt-get -o DPkg::Lock::Timeout=300 update -qq >/dev/null 2>&1
+               DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -qq --no-install-recommends "$p" >/dev/null 2>&1; } \
+          || failed+=("$p")
+      done
+      [ ${#failed[@]} -gt 0 ] && log "WARNING: apt packages failed: ${failed[*]}"
+    fi
   fi
 
   if ! command -v blender >/dev/null 2>&1; then
